@@ -1,17 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import '../models/chat_message.dart';
+import '../models/chat_result_context.dart';
 
 /// Resposta do assistente, já com o saldo de uso do dia.
 class ChatReply {
-  const ChatReply({required this.text, this.dailyRemaining});
+  const ChatReply({required this.text, this.dailyRemaining, this.dailyLimit});
 
   final String text;
 
   /// Quantas mensagens ainda restam hoje (null se o backend não informar).
   final int? dailyRemaining;
+
+  /// Limite diário total configurado no backend (null se não informado).
+  final int? dailyLimit;
 }
 
 /// Erro ao falar com o backend do chat. [limitReached] indica que o usuário
@@ -32,13 +37,12 @@ class ChatException implements Exception {
 abstract class ChatService {
   /// Envia o histórico da conversa e devolve a resposta do assistente.
   ///
-  /// [resultContext] é um resumo **anônimo** do resultado do teste (sem PII),
-  /// usado só como contexto. [anonymousId] identifica o dispositivo para o
-  /// rate limit diário.
+  /// [resultContext] é o teste e a faixa do resultado (sem PII), usado só como
+  /// contexto. [anonymousId] identifica o dispositivo para o rate limit diário.
   Future<ChatReply> send({
     required List<ChatMessage> history,
     required String anonymousId,
-    String? resultContext,
+    ChatResultContext? resultContext,
   });
 }
 
@@ -47,14 +51,16 @@ abstract class ChatService {
 class FakeChatService implements ChatService {
   FakeChatService({this.delay = const Duration(milliseconds: 700)});
 
+  static const _limit = 10;
+
   final Duration delay;
-  int _remaining = 10;
+  int _remaining = _limit;
 
   @override
   Future<ChatReply> send({
     required List<ChatMessage> history,
     required String anonymousId,
-    String? resultContext,
+    ChatResultContext? resultContext,
   }) async {
     await Future<void>.delayed(delay);
     if (_remaining <= 0) {
@@ -71,63 +77,86 @@ class FakeChatService implements ChatService {
           '(psiquiatra, neurologista ou psicólogo). Quer que eu detalhe algum '
           'ponto?',
       dailyRemaining: _remaining,
+      dailyLimit: _limit,
     );
   }
 }
 
-/// Implementação real (esqueleto): chama o backend serverless via HTTP.
-/// Usa `dart:io` para não exigir dependência nova no protótipo; em produção,
-/// prefira o pacote `http` ou `dio`.
+/// Implementação real: chama o backend serverless via HTTP (pacote `http`,
+/// que funciona em mobile e web), com tempo limite para não travar a tela.
 class HttpChatService implements ChatService {
-  HttpChatService({required this.endpoint});
+  HttpChatService({
+    required this.endpoint,
+    http.Client? client,
+    this.timeout = const Duration(seconds: 30),
+  }) : _client = client ?? http.Client();
 
   /// Ex.: https://foco-chat.SEU-SUBDOMINIO.workers.dev/chat
   final Uri endpoint;
+
+  /// Tempo máximo de espera pela resposta do backend.
+  final Duration timeout;
+
+  final http.Client _client;
 
   @override
   Future<ChatReply> send({
     required List<ChatMessage> history,
     required String anonymousId,
-    String? resultContext,
+    ChatResultContext? resultContext,
   }) async {
-    final client = HttpClient();
+    final http.Response response;
     try {
-      final request = await client.postUrl(endpoint);
-      request.headers.contentType = ContentType.json;
-      // Id anônimo: o backend conta o uso diário por este id (não é PII).
-      request.headers.set('x-anon-id', anonymousId);
-      request.add(utf8.encode(jsonEncode({
-        'resultContext': resultContext,
-        'messages': history
-            .map((m) => {
-                  'role': m.isUser ? 'user' : 'assistant',
-                  'text': m.text,
-                })
-            .toList(),
-      })));
+      response = await _client
+          .post(
+            endpoint,
+            headers: {
+              'Content-Type': 'application/json',
+              // Id anônimo: o backend conta o uso diário por este id (não é PII).
+              'x-anon-id': anonymousId,
+            },
+            body: jsonEncode({
+              'resultContext': resultContext?.toJson(),
+              'messages': history
+                  .map((m) => {
+                        'role': m.isUser ? 'user' : 'assistant',
+                        'text': m.text,
+                      })
+                  .toList(),
+            }),
+          )
+          .timeout(timeout);
+    } on TimeoutException {
+      throw const ChatException('A resposta demorou demais. Tente de novo.');
+    } on http.ClientException {
+      throw const ChatException('Sem conexão. Verifique a internet e tente de novo.');
+    }
 
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
-
-      if (response.statusCode == 429) {
+    switch (response.statusCode) {
+      case 200:
+        break;
+      case 429:
         throw const ChatException(
           'Você atingiu o limite de mensagens de hoje. Volte amanhã.',
           limitReached: true,
         );
-      }
-      if (response.statusCode != 200) {
-        throw ChatException('Não foi possível responder agora (${response.statusCode}).');
-      }
-
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      return ChatReply(
-        text: (json['reply'] as String?)?.trim() ?? '',
-        dailyRemaining: json['remaining'] as int?,
-      );
-    } on SocketException {
-      throw const ChatException('Sem conexão. Verifique a internet e tente de novo.');
-    } finally {
-      client.close();
+      case 503:
+        throw const ChatException(
+          'Muitas pessoas estão usando o assistente agora. Tente mais tarde.',
+        );
+      default:
+        throw ChatException(
+          'Não foi possível responder agora (${response.statusCode}).',
+        );
     }
+
+    // O backend não declara charset: decodifica os bytes como UTF-8 para não
+    // corromper acentos.
+    final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return ChatReply(
+      text: (json['reply'] as String?)?.trim() ?? '',
+      dailyRemaining: json['remaining'] as int?,
+      dailyLimit: json['limit'] as int?,
+    );
   }
 }

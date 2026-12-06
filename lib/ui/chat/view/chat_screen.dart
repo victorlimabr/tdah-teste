@@ -29,12 +29,14 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _send(ChatViewModel viewModel) {
+  Future<void> _send(ChatViewModel viewModel) async {
     final text = _controller.text;
     if (text.trim().isEmpty || !viewModel.canSend) return;
     _controller.clear();
-    viewModel.sendMessage(text);
     _scrollToBottomSoon();
+    final sent = await viewModel.sendMessage(text);
+    // Se falhou, devolve o texto ao campo (a não ser que já tenha outro).
+    if (!sent && mounted && _controller.text.isEmpty) _controller.text = text;
   }
 
   void _scrollToBottomSoon() {
@@ -58,7 +60,10 @@ class _ChatScreenState extends State<ChatScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _Header(remaining: viewModel.dailyRemaining),
+            _Header(
+              remaining: viewModel.dailyRemaining,
+              limit: viewModel.dailyLimit,
+            ),
             const _Disclaimer(),
             Expanded(
               child: ListView.builder(
@@ -81,7 +86,8 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             _Composer(
               controller: _controller,
-              enabled: viewModel.canSend,
+              enabled: !viewModel.limitReached,
+              canSend: viewModel.canSend,
               onSend: () => _send(viewModel),
             ),
           ],
@@ -92,9 +98,12 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({this.remaining});
+  const _Header({this.remaining, this.limit});
 
   final int? remaining;
+
+  /// Limite diário informado pelo backend.
+  final int? limit;
 
   @override
   Widget build(BuildContext context) {
@@ -110,7 +119,7 @@ class _Header extends StatelessWidget {
           const Spacer(),
           if (remaining != null)
             Text(
-              'Restam $remaining de 10',
+              limit == null ? 'Restam $remaining' : 'Restam $remaining de $limit',
               style: const TextStyle(color: AppColors.optionText, fontSize: 12),
             ),
         ],
@@ -223,11 +232,18 @@ class _Composer extends StatelessWidget {
   const _Composer({
     required this.controller,
     required this.enabled,
+    required this.canSend,
     required this.onSend,
   });
 
   final TextEditingController controller;
+
+  /// Campo editável (só desliga ao atingir o limite diário). Fica habilitado
+  /// durante o envio para não perder o foco e fechar o teclado.
   final bool enabled;
+
+  /// Se o botão de enviar está ativo (sem envio em andamento).
+  final bool canSend;
   final VoidCallback onSend;
 
   @override
@@ -244,6 +260,8 @@ class _Composer extends StatelessWidget {
               maxLines: 4,
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => onSend(),
+              // Sem isto, a ação "enviar" do teclado tira o foco e o fecha.
+              onEditingComplete: () {},
               style: const TextStyle(color: AppColors.navy, fontSize: 14),
               decoration: InputDecoration(
                 hintText: 'Escreva sua dúvida…',
@@ -267,11 +285,11 @@ class _Composer extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Material(
-            color: enabled ? AppColors.primary : AppColors.stepInactive,
+            color: canSend ? AppColors.primary : AppColors.stepInactive,
             shape: const CircleBorder(),
             child: InkWell(
               customBorder: const CircleBorder(),
-              onTap: enabled ? onSend : null,
+              onTap: canSend ? onSend : null,
               child: const SizedBox(
                 width: 48,
                 height: 48,

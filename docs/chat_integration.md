@@ -62,14 +62,18 @@ GoRoute(
 
 ## 4. `lib/ui/quiz/view_model/quiz_view_model.dart` — resumo anônimo
 
-Exponha um resumo **sem PII** do resultado (texto curto, só faixa/tipo):
+Exponha o contexto **sem PII** do resultado: só o id do teste e a faixa. O
+backend aceita apenas esses dois campos e monta o texto por conta própria
+(nada de texto livre do app vai para o system prompt).
 
 ```dart
-/// Resumo anônimo do resultado para o chat (sem dados pessoais).
-String chatResultContext() {
-  final name = assessment?.title ?? 'Teste';
-  final faixa = result.isPositive ? 'triagem positiva' : 'triagem negativa';
-  return '$name: $faixa para sintomas avaliados';
+import '../../../data/models/chat_result_context.dart';
+
+/// Contexto anônimo do resultado para o chat (null se não há teste concluído).
+ChatResultContext? chatResultContext() {
+  final current = assessment;
+  if (current == null) return null;
+  return ChatResultContext(testId: current.id, positive: result.isPositive);
 }
 ```
 

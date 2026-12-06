@@ -53,6 +53,9 @@ dependencies:
   # Compartilhar o resultado (folha de compartilhamento nativa).
   share_plus: ^10.1.4
 
+  # HTTP para o backend do chat de IA (funciona em mobile e web).
+  http: ^1.6.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

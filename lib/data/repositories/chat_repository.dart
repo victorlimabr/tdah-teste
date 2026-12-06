@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/chat_message.dart';
+import '../models/chat_result_context.dart';
 import '../services/chat_service.dart';
 
 /// Faz a ponte entre o [ChatService] e a camada de UI.
@@ -16,6 +17,9 @@ class ChatRepository {
   final ChatService _service;
 
   static const _anonIdKey = 'chat_anon_id';
+
+  /// Quantas mensagens recentes vão para o backend (ele aceita no máximo 20).
+  static const maxHistory = 12;
   String? _anonId;
 
   /// Garante um id anônimo persistente para este dispositivo.
@@ -31,14 +35,18 @@ class ChatRepository {
     return _anonId = id;
   }
 
-  /// Envia a conversa e devolve a resposta do assistente.
+  /// Envia as últimas [maxHistory] mensagens da conversa e devolve a resposta
+  /// do assistente.
   Future<ChatReply> send({
     required List<ChatMessage> history,
-    String? resultContext,
+    ChatResultContext? resultContext,
   }) async {
     final anonId = await _ensureAnonId();
+    final recent = history.length > maxHistory
+        ? history.sublist(history.length - maxHistory)
+        : List.of(history);
     return _service.send(
-      history: history,
+      history: recent,
       anonymousId: anonId,
       resultContext: resultContext,
     );
