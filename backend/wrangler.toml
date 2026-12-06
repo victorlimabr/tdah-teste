@@ -1,0 +1,19 @@
+name = "foco-chat"
+main = "src/worker.js"
+compatibility_date = "2024-11-01"
+
+# Variáveis públicas (não-secretas).
+[vars]
+DAILY_LIMIT = "10"
+# Em produção, troque "*" pelo domínio do app se for chamar via web.
+ALLOWED_ORIGIN = "*"
+
+# Rate limit por id anônimo. Crie o namespace com:
+#   wrangler kv namespace create RATE_LIMIT
+# e cole o id gerado abaixo.
+[[kv_namespaces]]
+binding = "RATE_LIMIT"
+id = "COLE_O_ID_DO_KV_AQUI"
+
+# A chave do Gemini NÃO fica aqui. Suba como secret:
+#   wrangler secret put GEMINI_API_KEY
